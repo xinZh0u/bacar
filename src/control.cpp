@@ -6,14 +6,33 @@
 
 control_t control;
 
+/* 开启小陀螺前采样yaw的次数，取平均保证forward_yaw准确 */
+#define ROTATE_YAW_SAMPLE_NUM 10
+
 void mode_switch() {
-    if(web_control.circle && imu.online && !control.rotate_able) {
-        control.rotate_able = 1;
-        control.rotate_speed = 500;
-        control.forward_yaw = imu.yaw;
+    if(web_control.circle && imu.online) {
+        if(!control.rotate_able) {
+            /* 先多次采样yaw，采样完成后再取平均并开启小陀螺 */
+            if(control.forward_yaw_sample_cnt < ROTATE_YAW_SAMPLE_NUM) {
+                control.forward_yaw_sum += imu.yaw;
+                control.forward_yaw_sample_cnt++;
+            }
+            if(control.forward_yaw_sample_cnt >= ROTATE_YAW_SAMPLE_NUM) {
+                control.forward_yaw = control.forward_yaw_sum / ROTATE_YAW_SAMPLE_NUM;
+                control.rotate_speed = 500;
+                control.rotate_able = 1;
+            }
+        }
+    }
+    else {
+        /* 未开启小陀螺时清除采样，保证下次重新采样 */
+        control.forward_yaw_sample_cnt = 0;
+        control.forward_yaw_sum = 0.0f;
     }
     if(web_control.cross) {
-        control.rotate_able = 0;    
+        control.rotate_able = 0;
+        control.forward_yaw_sample_cnt = 0;
+        control.forward_yaw_sum = 0.0f;
     }
 }
 
@@ -113,7 +132,7 @@ void control_task(void * args) {
 }
 
 void control_init() {
-    ramp_init(&control.vx_ramp,10,30,-530,530);
-    ramp_init(&control.vy_ramp,10,30,-530,530);
+    ramp_init(&control.vx_ramp,5,15,-530,530);
+    ramp_init(&control.vy_ramp,5,15,-530,530);
     xTaskCreate(control_task, "control_task", 1024 * 4,(void* ) 0, 10, NULL);
 }
