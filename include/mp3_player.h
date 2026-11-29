@@ -17,10 +17,10 @@ extern "C" {
 #define MP3_UART_NUM        1
 #endif
 #ifndef MP3_UART_RX_PIN
-#define MP3_UART_RX_PIN     4
+#define MP3_UART_RX_PIN     5
 #endif
 #ifndef MP3_UART_TX_PIN
-#define MP3_UART_TX_PIN     5
+#define MP3_UART_TX_PIN     4
 #endif
 #ifndef MP3_UART_BAUD
 #define MP3_UART_BAUD       9600
@@ -88,6 +88,9 @@ uint16_t mp3_player_file_count(void);
 
 /* 当前播放模式 */
 uint8_t mp3_player_mode(void);
+
+/* 播放测试：从第一首开始顺序播放，每 1 秒打印状态（放在 loop 中调用） */
+void mp3_player_test(void);
 
 #ifdef __cplusplus
 }

@@ -9,15 +9,14 @@
 extern "C" {
 #endif
 
-#define PAD_LX_SCALE 4
-#define PAD_LY_SCALE -4   
-#define PAD_RX_SCALE -1   
-#define PAD_RY_SCALE 1
+#define PAD_X_SCALE 5
+#define PAD_Y_SCALE -5   
+#define PAD_W_SCALE -1   
 
 typedef struct {
     ramp_t vx_ramp,vy_ramp;         // 斜坡函数
-    chassis_spd_t spd_input;
-    chassis_spd_t spd_output;
+    chassis_spd_t spd_input;        // 斜坡前速度
+    chassis_spd_t spd_output;       // 斜坡后速度
 
     uint8_t rotate_able;
     float err_yaw;

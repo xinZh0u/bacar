@@ -15,6 +15,8 @@ static volatile uint8_t s_playing = 0;
 static volatile uint8_t s_started = 0;
 static volatile uint8_t s_ready = 0;
 static volatile uint8_t s_mode = MP3_DEFAULT_MODE;
+/* DFPlayer 还没就绪时收到的播放请求，连接成功后补播 */
+static volatile uint8_t s_pending_play = 0;
 
 static const char *const s_mode_names[MP3_MODE_COUNT] = {
     "单曲循环",
@@ -89,6 +91,9 @@ static void play_track(uint32_t index)
 void mp3_player_play(void)
 {
     if (!s_ready) {
+        /* 初始化还没完成：先记住请求，连上后自动播放 */
+        s_pending_play = 1;
+        Serial.println("[MP3] not ready yet, play request queued");
         return;
     }
 
@@ -114,6 +119,7 @@ void mp3_player_pause(void)
         return;
     }
 
+    s_pending_play = 0;
     player.pause();
     s_playing = 0;
 }
@@ -211,6 +217,63 @@ uint8_t mp3_player_mode(void)
     return s_mode;
 }
 
+/*
+ * 初始化/重新连接 DFPlayer。
+ * 冷启动时 DFPlayer 和 ESP32 同时上电，模块启动比 ESP32 慢，
+ * 只调用一次 begin() 很容易超时失败，因此这里做多次重试。
+ */
+static bool mp3_connect(void)
+{
+    /* 运行中掉线重连：如果之前正在播放，连上后自动恢复 */
+    if (s_ready && s_playing) {
+        s_pending_play = 1;
+    }
+
+    s_ready = 0;
+
+    for (int attempt = 1; attempt <= 5; attempt++) {
+        Serial.printf("[MP3] connecting... (attempt %d)\n", attempt);
+
+        if (player.begin(mp3Serial, true, true)) {
+            /* 复位后模块还要一点时间挂载 TF 卡 */
+            vTaskDelay(pdMS_TO_TICKS(1000));
+
+            s_ready = 1;
+            s_playing = 0;
+            s_started = 0;
+            s_track = 1;
+
+            player.volume(s_volume);
+            apply_mode();
+
+            /* 读取文件总数，失败时多试几次（TF 卡挂载可能较慢） */
+            for (int i = 0; i < 10; i++) {
+                int count = player.readFileCounts(DFPLAYER_DEVICE_SD);
+                if (count > 0) {
+                    s_file_count = (uint16_t)count;
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(500));
+            }
+
+            Serial.printf("[MP3] DFPlayer ready, volume=%d, files=%d, mode=%s\n",
+                          s_volume, (int)s_file_count, s_mode_names[s_mode]);
+
+            /* 连上前收到过播放请求：现在补播 */
+            if (s_pending_play) {
+                s_pending_play = 0;
+                mp3_player_play();
+            }
+            return true;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
+    Serial.println("[MP3] DFPlayer not found, will retry later");
+    return false;
+}
+
 void mp3_player_task(void *args)
 {
     (void)args;
@@ -229,32 +292,25 @@ void mp3_player_task(void *args)
 
     mp3Serial.begin(MP3_UART_BAUD, SERIAL_8N1,
                     MP3_UART_RX_PIN, MP3_UART_TX_PIN);
-    delay(300);
 
-    if (player.begin(mp3Serial, true, true)) {
-        s_ready = 1;
-        player.volume(s_volume);
-        apply_mode();
+    /* 冷启动时等 DFPlayer 电源稳定、内部固件启动完成 */
+    vTaskDelay(pdMS_TO_TICKS(1000));
 
-        /* 查询 TF 卡文件总数，用于界面显示“音频数量” */
-        int count = player.readFileCounts(DFPLAYER_DEVICE_SD);
-        if (count <= 0) {
-            delay(200);
-            count = player.readFileCounts(DFPLAYER_DEVICE_SD);
-        }
-        if (count > 0) {
-            s_file_count = (uint16_t)count;
-        }
-
-        Serial.printf("[MP3] DFPlayer ready, volume=%d, files=%d, mode=%s\n",
-                      s_volume, (int)s_file_count, s_mode_names[s_mode]);
-    }
-    else {
-        Serial.println("[MP3] DFPlayer not found");
-    }
+    bool connected = mp3_connect();
+    uint32_t last_retry_ms = millis();
 
     for (;;) {
         uint32_t now = millis();
+
+        /* 未连接（冷启动失败或运行中掉线）时定期重连 */
+        if (!connected) {
+            if ((now - last_retry_ms) >= 5000) {
+                last_retry_ms = now;
+                connected = mp3_connect();
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
 
         /* 处理 DFPlayer 的 ACK/状态消息，避免发送队列被堵住 */
         if (s_ready) {
@@ -317,6 +373,78 @@ void mp3_player_task(void *args)
 
         vTaskDelayUntil(&wake_time, delay_time);
     }
+}
+
+/*
+ * 播放测试：从第一首开始顺序播放，每 1 秒打印一次状态。
+ * 该函数在 loop() 中被频繁调用，因此内部做成非阻塞 + 只初始化一次。
+ */
+void mp3_player_test(void)
+{
+    static uint8_t started = 0;
+    static uint32_t start_ms = 0;
+    static uint32_t last_print_ms = 0;
+    static uint32_t last_ready_warn_ms = 0;
+    static uint16_t last_track = 0;
+
+    uint32_t now = millis();
+
+    if (!started) {
+        started = 1;
+        start_ms = now;
+        last_ready_warn_ms = now;
+        last_print_ms = now - 1000; /* 首次进入立即打印一次 */
+        Serial.println("[MP3][TEST] begin: sequential playback from track 1");
+    }
+
+    /* DFPlayer 未就绪：不要刷屏，每 3 秒提示一次 */
+    if (!s_ready) {
+        if ((now - last_ready_warn_ms) >= 3000) {
+            last_ready_warn_ms = now;
+            Serial.printf("[MP3][TEST] ERROR: DFPlayer not ready (waited %lus)\n",
+                          (unsigned long)((now - start_ms) / 1000));
+        }
+        return;
+    }
+
+    /* 只启动一次：切到顺序播放并从第 1 首开始 */
+    if (!s_started) {
+        s_mode = MP3_MODE_SEQUENCE;
+        apply_mode();
+        play_track(1);
+        Serial.printf("[MP3][TEST] play track 1, mode=%s, files=%u, volume=%u\n",
+                      s_mode_names[s_mode], (unsigned)s_file_count, (unsigned)s_volume);
+    }
+
+    if ((now - last_print_ms) < 1000) {
+        return;
+    }
+    last_print_ms = now;
+
+    Serial.printf("[MP3][TEST] t=%lus track=%u/%u playing=%u volume=%u mode=%s\n",
+                  (unsigned long)((now - start_ms) / 1000),
+                  (unsigned)s_track,
+                  (unsigned)s_file_count,
+                  (unsigned)s_playing,
+                  (unsigned)s_volume,
+                  s_mode_names[s_mode]);
+
+    /* 异常检查 */
+    if (!s_playing) {
+        Serial.println("[MP3][TEST] ERROR: player stopped unexpectedly");
+    }
+    if (s_file_count == 0) {
+        Serial.println("[MP3][TEST] WARN: TF card file count unknown (0)");
+    }
+    else if (s_track < 1 || s_track > s_file_count) {
+        Serial.printf("[MP3][TEST] ERROR: track %u out of range 1..%u\n",
+                      (unsigned)s_track, (unsigned)s_file_count);
+    }
+    if (last_track != 0 && s_track != last_track) {
+        Serial.printf("[MP3][TEST] track changed: %u -> %u\n",
+                      (unsigned)last_track, (unsigned)s_track);
+    }
+    last_track = s_track;
 }
 
 void mp3_player_init(void)

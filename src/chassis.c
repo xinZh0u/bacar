@@ -17,12 +17,15 @@ const float RPM_TO_V = 2.0f*M_PI*CHASSIS_WHEEL_RADIUS/60.0f;
 
 /* 电机配置 */
 const uint8_t chassis_motor_config[4][6] = {
-    //{47,21,  0,0,   35,1},
-    //{48,45,  36,2,  37,3},
+    // {21,47,  35,0,   0,1},
+    // {45,48,  37,2,  36,3},
+    // {44,42,  40,6,  41,7},
+    // {43,2,   39,4,  38,5},
+
     {21,47,  35,0,   0,1},
     {45,48,  37,2,  36,3},
-    {44,42,  40,6,  41,7},
-    {43,2,   39,4,  38,5},
+    {44,42,  38,4,  39,5},
+    {43,2,   41,6,  40,7},
 };
 
 static void chassis_motor_pid_calc(chassis_motor_t * motor) {
@@ -76,10 +79,21 @@ static void mecanum_calc() {
 }
 
 static void mecanum_pid_calc() {
+    const float spd_ff = 1;
+    chassis_spd_t last_spd_set;
+    chassis_spd_t spd_err;
+    spd_err.vx = chassis.spd_set.vx - last_spd_set.vx;
+    spd_err.vy = chassis.spd_set.vy - last_spd_set.vy;
+    spd_err.vw = chassis.spd_set.vw - last_spd_set.vw;
+    last_spd_set = chassis.spd_set;
     /* 运动pid解算 */
     chassis.spd_out.vx = pid_calc(&chassis.vx_pid,chassis.spd_get.vx,chassis.spd_set.vx);
     chassis.spd_out.vy = pid_calc(&chassis.vy_pid,chassis.spd_get.vy,chassis.spd_set.vy);
     chassis.spd_out.vw = pid_calc(&chassis.vw_pid,chassis.spd_get.vw,chassis.spd_set.vw);
+
+    chassis.spd_out.vx += spd_err.vx * spd_ff;
+    chassis.spd_out.vy += spd_err.vy * spd_ff;
+    chassis.spd_out.vw += spd_err.vw * spd_ff;
 
     /* 麦轮解算 */
     mecanum_calc();    
@@ -138,12 +152,12 @@ void chassis_init() {
     //ramp_init(&chassis->vx_ramp,,);
     //ramp_init(&chassis->vy_ramp,,);
 
-    pid_struct_init(&chassis.vx_pid,530,100,
-        0.4,12,0,0);
-    pid_struct_init(&chassis.vy_pid,530,100,
-        0.4,12,0,0);
-    pid_struct_init(&chassis.vw_pid,530,100,
-        0.4,12,0,0);    
+    pid_struct_init(&chassis.vx_pid,530,5,
+        0.7,0,0,0);
+    pid_struct_init(&chassis.vy_pid,530,5,
+        0.7,0,0,0);
+    pid_struct_init(&chassis.vw_pid,530,5,
+        0.7,0,0,0);    
 
     /* 初始化电机pid */
     for(int i=0;i<CHASSIS_MOTOR_NUM;i++) {

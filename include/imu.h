@@ -21,8 +21,8 @@
 #endif
 
 /* I2C 引脚与从机地址 */
-#define IMU_SCL     9
-#define IMU_SDA     10
+#define IMU_SCL     8
+#define IMU_SDA     18
 #define IMU_ADDR    0x68
 
 typedef struct {
