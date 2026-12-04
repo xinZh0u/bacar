@@ -35,7 +35,7 @@ void loop() {
     // Serial.printf("spd:%f,%f,%f,%f,%f,%f\n",control.spd_output.vx,control.spd_output.vy,control.spd_output.vw,
     // control.spd_input.vx,control.spd_input.vy,control.spd_input.vw);
 
-    Serial.printf("spd:%f,%f,%f,%f\n",chassis.spd_set.vx,chassis.spd_get.vx,chassis.vx_pid.output,chassis.vx_pid.integral);        
+    //Serial.printf("spd:%f,%f,%f,%f\n",chassis.spd_set.vx,chassis.spd_get.vx,chassis.vx_pid.output,chassis.vx_pid.integral);        
 
     // Serial.printf("imu:%f,%f,%f,%f\n",imu.roll,imu.pitch,imu.yaw,control.err_yaw);
     vTaskDelay(pdMS_TO_TICKS(5));

@@ -38,14 +38,14 @@ extern "C" {
  */
 
 /*
- * 1: 播放 MP3/0001.mp3、MP3/0002.mp3 ...（playMp3Folder）
- * 0: 播放根目录 0001.mp3、0002.mp3 ...（play）
+ * 1: 使用 DFPlayer 的 MP3 文件夹命令播放 SD:/MP3/0001.mp3 ...
+ * 0: 使用 DFPlayer 的序号命令播放 TF 卡根目录曲目
  *
  * 注意：方案 C 依赖模块的“全部循环/随机全部”，
- * 部分固件的这两个命令只覆盖根目录，建议优先使用 0（根目录）。
+ * 部分固件的这两个命令只覆盖根目录；当前 TF 卡曲目位于根目录，使用 0。
  */
 #ifndef MP3_USE_MP3_FOLDER
-#define MP3_USE_MP3_FOLDER  1
+#define MP3_USE_MP3_FOLDER  0
 #endif
 
 /* 播放模式（SELECT 键循环切换） */
@@ -61,6 +61,10 @@ typedef enum {
 #define MP3_DEFAULT_MODE    MP3_MODE_SINGLE
 #endif
 
+#define MP3_L3_INDEX        4
+#define MP3_R3_INDEX        7
+#define MP3_SQUARE_INDEX    1  
+#define MP3_TRIANGLE_INDEX  10
 void mp3_player_init(void);
 
 void mp3_player_play(void);

@@ -11,7 +11,7 @@ extern "C" {
 
 #define PAD_X_SCALE 5
 #define PAD_Y_SCALE -5   
-#define PAD_W_SCALE -1   
+#define PAD_W_SCALE -1.5   
 
 typedef struct {
     ramp_t vx_ramp,vy_ramp;         // 斜坡函数

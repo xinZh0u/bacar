@@ -17,6 +17,8 @@ static volatile uint8_t s_ready = 0;
 static volatile uint8_t s_mode = MP3_DEFAULT_MODE;
 /* DFPlayer 还没就绪时收到的播放请求，连接成功后补播 */
 static volatile uint8_t s_pending_play = 0;
+/* 切歌后给 DFPlayer 留出状态更新时间，避免旧曲号覆盖刚选中的曲目 */
+static uint32_t s_track_command_ms = 0;
 
 static const char *const s_mode_names[MP3_MODE_COUNT] = {
     "单曲循环",
@@ -77,6 +79,7 @@ static void play_track(uint32_t index)
     }
 
     s_track = (uint16_t)index;
+    s_track_command_ms = millis();
 
 #if MP3_USE_MP3_FOLDER
     player.playMp3Folder((int)index);
@@ -281,12 +284,7 @@ void mp3_player_task(void *args)
     TickType_t wake_time = xTaskGetTickCount();
     const TickType_t delay_time = pdMS_TO_TICKS(10);
 
-    uint8_t last_l1 = 0;
-    uint8_t last_l2 = 0;
-    uint8_t last_r1 = 0;
-    uint8_t last_r2 = 0;
-    uint8_t last_start = 0;
-    uint8_t last_select = 0;
+    web_control_t last_web_control;
 
     uint32_t last_track_poll_ms = 0;
 
@@ -330,46 +328,55 @@ void mp3_player_task(void *args)
 
             int n = player.readCurrentFileNumber(DFPLAYER_DEVICE_SD);
             if (n > 0 && n <= 65535) {
-                s_track = (uint16_t)n;
+                /*
+                 * DFPlayer 的当前曲目查询可能短暂返回切歌前的曲号。
+                 * 在确认窗口内只接受与刚发送的目标曲目一致的反馈。
+                 */
+                if ((uint16_t)n == s_track ||
+                    (millis() - s_track_command_ms) >= 2000) {
+                    s_track = (uint16_t)n;
+                }
             }
         }
 
-        /* 按键边沿检测：L1/L2 音量，R1/R2 上一首/下一首，
-           START 播放/暂停，SELECT 切换播放模式 */
-        uint8_t l1 = web_control.l1;
-        uint8_t l2 = web_control.l2;
-        uint8_t r1 = web_control.r1;
-        uint8_t r2 = web_control.r2;
-        uint8_t start = web_control.start;
-        uint8_t select = web_control.select;
 
-        if (l1 && !last_l1) {
+        if (web_control.l1 && ! last_web_control.l1) {
             mp3_adjust_volume(+1);
         }
-        if (l2 && !last_l2) {
+        if (web_control.l2 && ! last_web_control.l2) {
             mp3_adjust_volume(-1);
         }
-        if (r1 && !last_r1) {
+        if (web_control.r1 && ! last_web_control.r1) {
             mp3_player_prev();
         }
-        if (r2 && !last_r2) {
+        if (web_control.r2 && ! last_web_control.r2) {
             mp3_player_next();
         }
-        if (start && !last_start) {
+        if (web_control.start && ! last_web_control.start) {
             mp3_player_toggle();
         }
-        if (select && !last_select) {
+        if (web_control.select && ! last_web_control.select) {
             s_mode = (uint8_t)((s_mode + 1) % MP3_MODE_COUNT);
             apply_mode();
             Serial.printf("[MP3] mode: %s\n", s_mode_names[s_mode]);
         }
 
-        last_l1 = l1;
-        last_l2 = l2;
-        last_r1 = r1;
-        last_r2 = r2;
-        last_start = start;
-        last_select = select;
+        if (web_control.l3 && ! last_web_control.l3) {
+            mp3_player_select(MP3_L3_INDEX);
+        }
+
+        if (web_control.r3 && ! last_web_control.r3) {
+            mp3_player_select(MP3_R3_INDEX);
+        }
+        if (web_control.square && ! last_web_control.square) {
+            mp3_player_select(MP3_SQUARE_INDEX);
+        }
+
+        if (web_control.triangle && ! last_web_control.triangle) {
+            mp3_player_select(MP3_TRIANGLE_INDEX);
+        }
+
+        last_web_control = web_control;
 
         vTaskDelayUntil(&wake_time, delay_time);
     }
